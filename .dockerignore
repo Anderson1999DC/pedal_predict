@@ -1,0 +1,17 @@
+.git
+.gitignore
+.vscode/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+venv/
+env/
+.venv/
+.env
+
+notebook/
+notebooks/
+dados/
+data/
+assets/
+README.md

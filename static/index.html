@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Previsão de Demanda de Bicicletas</title>
+<style>
+  :root {
+    --bg: #f5f7fa; --card: #ffffff; --text: #1d2733; --muted: #6b7785; --line: #e1e6ec;
+    --accent: #0072b2; --band: rgba(0,114,178,.18); --real: #d6453d;
+    --ok-bg: #e3f5e8; --ok-tx: #1c6b34; --warn-bg: #fff3d6; --warn-tx: #8a5b00; --err-bg: #fde6e4; --err-tx: #a32a22;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #11161c; --card: #1a222b; --text: #e6ebf0; --muted: #93a0ad; --line: #2b3641;
+      --accent: #4aa8e0; --band: rgba(74,168,224,.22); --real: #ff7b72;
+      --ok-bg: #173826; --ok-tx: #7ee2a0; --warn-bg: #3b2f12; --warn-tx: #f2c767; --err-bg: #3d1d1a; --err-tx: #ff9d96;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; font-size: .95rem; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  label { display: flex; flex-direction: column; font-size: .85rem; color: var(--muted); gap: 4px; flex: 1 1 160px; }
+  input[type=date] { font: inherit; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
+  button { font: inherit; font-weight: 600; padding: 10px 22px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: wait; }
+  .hint { color: var(--muted); font-size: .85rem; margin: 10px 0 0; }
+  .msg { padding: 12px 14px; border-radius: 8px; font-size: .92rem; margin-bottom: 10px; }
+  .msg.erro { background: var(--err-bg); color: var(--err-tx); }
+  .msg.aviso { background: var(--warn-bg); color: var(--warn-tx); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  .stat small { display: block; color: var(--muted); font-size: .8rem; margin-bottom: 4px; }
+  .stat strong { font-size: 1.35rem; }
+  .stat span { display: block; color: var(--muted); font-size: .8rem; margin-top: 2px; }
+  svg { width: 100%; height: auto; display: block; }
+  .legenda { display: flex; flex-wrap: wrap; gap: 14px; font-size: .8rem; color: var(--muted); margin-top: 8px; }
+  .legenda i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .tabela { overflow: auto; max-height: 380px; }
+  table { border-collapse: collapse; width: 100%; font-size: .88rem; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { position: sticky; top: 0; background: var(--card); color: var(--muted); font-weight: 600; }
+  .badge { padding: 2px 8px; border-radius: 99px; font-size: .78rem; font-weight: 600; }
+  .alta { background: var(--ok-bg); color: var(--ok-tx); }
+  .media { background: var(--warn-bg); color: var(--warn-tx); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Previsão de Demanda de Bicicletas</h1>
+  <p class="sub">Escolha um período e veja quantos aluguéis por dia o modelo espera.</p>
+
+  <section class="card">
+    <form id="form">
+      <label>De
+        <input type="date" id="inicio" required>
+      </label>
+      <label>Até
+        <input type="date" id="fim" required>
+      </label>
+      <button type="submit" id="botao">Prever</button>
+    </form>
+    <p class="hint" id="limites">Carregando datas permitidas…</p>
+    <p class="hint">Para um único dia, escolha a mesma data nos dois campos.</p>
+  </section>
+
+  <div id="mensagens"></div>
+
+  <section id="resultado" hidden>
+    <div class="cards" id="resumo"></div>
+    <div class="card" style="margin-top:16px">
+      <div id="grafico"></div>
+      <div class="legenda">
+        <span><i style="background:var(--accent)"></i>Previsão</span>
+        <span><i style="background:var(--band)"></i>Faixa provável</span>
+        <span><i style="background:var(--real);border-radius:50%"></i>Valor real</span>
+      </div>
+    </div>
+    <div class="card tabela"><table id="tabela"></table></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => Number(n).toLocaleString('pt-BR');
+const br = (iso) => iso.split('-').reverse().join('/');
+
+function mostrarMensagem(texto, tipo) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + tipo;
+  div.textContent = texto;
+  $('mensagens').appendChild(div);
+}
+
+async function carregarLimites() {
+  try {
+    const r = await fetch('/limites');
+    const l = await r.json();
+    [$('inicio'), $('fim')].forEach((el) => { el.min = l.inicio_dados; el.max = l.fim_previsao_permitida; });
+    // Sugestão inicial: primeira semana depois do fim dos dados
+    const d = new Date(l.fim_dados + 'T00:00:00');
+    const iso = (x) => x.toISOString().slice(0, 10);
+    d.setDate(d.getDate() + 1); $('inicio').value = iso(d);
+    d.setDate(d.getDate() + 6); $('fim').value = iso(d);
+    $('limites').textContent =
+      `Datas permitidas: de ${br(l.inicio_dados)} a ${br(l.fim_previsao_permitida)}. ` +
+      `O modelo aprendeu com dados de ${br(l.inicio_dados)} a ${br(l.fim_dados)}.`;
+  } catch (e) {
+    $('limites').textContent = 'Não foi possível carregar as datas permitidas.';
+  }
+}
+
+function desenharGrafico(dias) {
+  const W = 760, H = 280, m = { t: 14, r: 14, b: 34, l: 52 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const maxY = Math.max(...dias.map((d) => Math.max(d.faixa_provavel.maximo, d.valor_real ?? 0))) * 1.05 || 1;
+  const x = (i) => m.l + (dias.length === 1 ? iw / 2 : (i / (dias.length - 1)) * iw);
+  const y = (v) => m.t + ih - (v / maxY) * ih;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Gráfico da previsão de aluguéis por dia">`;
+
+  for (let k = 0; k <= 4; k++) {
+    const v = (maxY / 4) * k, yy = y(v);
+    s += `<line x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}" stroke="var(--line)"/>` +
+         `<text x="${m.l - 8}" y="${yy + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${fmt(Math.round(v))}</text>`;
+  }
+  if (dias.length > 1) {
+    const topo = dias.map((d, i) => `${x(i)},${y(d.faixa_provavel.maximo)}`);
+    const base = dias.map((d, i) => `${x(i)},${y(d.faixa_provavel.minimo)}`).reverse();
+    s += `<polygon points="${topo.concat(base).join(' ')}" fill="var(--band)"/>`;
+    s += `<polyline points="${dias.map((d, i) => `${x(i)},${y(d.previsao)}`).join(' ')}" fill="none" stroke="var(--accent)" stroke-width="2.2"/>`;
+  } else {
+    const d = dias[0];
+    s += `<line x1="${x(0)}" x2="${x(0)}" y1="${y(d.faixa_provavel.maximo)}" y2="${y(d.faixa_provavel.minimo)}" stroke="var(--accent)" stroke-width="6" opacity=".25"/>`;
+  }
+  dias.forEach((d, i) => {
+    const dica = `${br(d.data)} (${d.dia_da_semana}): previsão ${fmt(d.previsao)}` +
+                 (d.valor_real != null ? `, real ${fmt(d.valor_real)}` : '');
+    if (dias.length <= 120) s += `<circle cx="${x(i)}" cy="${y(d.previsao)}" r="3" fill="var(--accent)"><title>${dica}</title></circle>`;
+    if (d.valor_real != null) s += `<circle cx="${x(i)}" cy="${y(d.valor_real)}" r="3.2" fill="var(--real)"><title>${dica}</title></circle>`;
+  });
+  const pontas = [0, Math.floor((dias.length - 1) / 2), dias.length - 1];
+  [...new Set(pontas)].forEach((i, idx, arr) => {
+    const anchor = idx === 0 ? 'start' : (idx === arr.length - 1 && arr.length > 1 ? 'end' : 'middle');
+    s += `<text x="${x(i)}" y="${H - 10}" text-anchor="${anchor}" font-size="11" fill="var(--muted)">${br(dias[i].data)}</text>`;
+  });
+  return s + '</svg>';
+}
+
+function desenhar(r) {
+  const res = r.resumo;
+  $('resumo').innerHTML = '';
+  [
+    ['Total previsto', fmt(res.total_previsto), `em ${res.quantidade_dias} dia(s)`],
+    ['Média por dia', fmt(res.media_diaria), 'aluguéis'],
+    ['Maior demanda', br(res.dia_de_maior_demanda), ''],
+    ['Menor demanda', br(res.dia_de_menor_demanda), ''],
+  ].forEach(([t, v, s]) => {
+    const el = document.createElement('div');
+    el.className = 'stat';
+    el.innerHTML = `<small></small><strong></strong><span></span>`;
+    el.children[0].textContent = t; el.children[1].textContent = v; el.children[2].textContent = s;
+    $('resumo').appendChild(el);
+  });
+
+  $('grafico').innerHTML = desenharGrafico(r.dias);
+
+  const linhas = r.dias.map((d) => {
+    const cls = d.confianca === 'alta' ? 'alta' : 'media';
+    return `<tr><td>${br(d.data)}</td><td>${d.dia_da_semana}</td><td><b>${fmt(d.previsao)}</b></td>` +
+           `<td>${fmt(d.faixa_provavel.minimo)} a ${fmt(d.faixa_provavel.maximo)}</td>` +
+           `<td>${d.valor_real != null ? fmt(d.valor_real) : '–'}</td>` +
+           `<td><span class="badge ${cls}">${d.confianca}</span></td></tr>`;
+  }).join('');
+  $('tabela').innerHTML =
+    '<thead><tr><th>Data</th><th>Dia</th><th>Previsão</th><th>Faixa provável</th><th>Real</th><th>Confiança</th></tr></thead>' +
+    `<tbody>${linhas}</tbody>`;
+
+  r.avisos.forEach((a) => mostrarMensagem(a, 'aviso'));
+  $('resultado').hidden = false;
+}
+
+$('form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('mensagens').innerHTML = '';
+  $('resultado').hidden = true;
+  $('botao').disabled = true;
+  $('botao').textContent = 'Calculando…';
+  try {
+    const resp = await fetch('/prever', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data_inicio: $('inicio').value, data_fim: $('fim').value }),
+    });
+    const dados = await resp.json();
+    if (!resp.ok) {
+      const d = dados.detail;
+      mostrarMensagem(typeof d === 'string' ? d : 'Confira as datas informadas.', 'erro');
+    } else {
+      desenhar(dados);
+    }
+  } catch (err) {
+    mostrarMensagem('Não foi possível falar com a API. Tente de novo em instantes.', 'erro');
+  } finally {
+    $('botao').disabled = false;
+    $('botao').textContent = 'Prever';
+  }
+});
+
+carregarLimites();
+</script>
+</body>
+</html>
